@@ -14,7 +14,7 @@
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +28,15 @@ mkdirSync(out, { recursive: true });
 cpSync(join(here, 'app'), join(out, 'app'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+
+// This entry's own pre-flight check: the copy must be the complete hand-in before any dossier is written from it.
+// A gap here is a broken hand-in, not a dossier refusal, so it stops the run with its own message and exit 1.
+try {
+  console.log(verifyHandIn(out));
+} catch (err) {
+  console.error(`main.ts: ${(err as Error).message}; no dossier.json written`);
+  process.exit(1);
+}
 
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
 // scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files and directories in app/ or
@@ -44,6 +53,39 @@ try {
   // grader keeps a run's output from you, so a local run (above) is where you read this before you submit.
   console.error(refusalReport(out, caps, err));
   process.exitCode = 1;
+}
+
+// ---- hand-in verification: this entry's own check that the copy is complete before the dossier is written ----
+
+/**
+ * Confirms the copy in `outDir` is the complete hand-in: app/index.html must be there, and every screenshot named
+ * in shots.json (beside this file) must be present in the output's screenshots/ and non-empty. Returns a one-line
+ * summary of the copy (files copied, total bytes, screenshots verified); throws an Error naming the first gap.
+ */
+function verifyHandIn(outDir: string): string {
+  const named: string[] = (JSON.parse(readFileSync(join(here, 'shots.json'), 'utf8')) as { file: string }[]).map((s) => s.file);
+  let files = 0;
+  let bytes = 0;
+  const countTree = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, e.name);
+      if (e.isDirectory()) countTree(path);
+      else if (e.isFile()) {
+        files++;
+        bytes += lstatSync(path).size;
+      }
+    }
+  };
+  countTree(join(outDir, 'app'));
+  countTree(join(outDir, 'screenshots'));
+  if (!existsSync(join(outDir, 'app', 'index.html'))) throw new Error('hand-in incomplete: app/index.html is missing from the output');
+  for (const name of named) {
+    const path = join(outDir, 'screenshots', name);
+    if (!existsSync(path) || lstatSync(path).size === 0) {
+      throw new Error(`hand-in incomplete: screenshots/${name} (named in shots.json) is missing or empty in the output`);
+    }
+  }
+  return `main.ts: hand-in verified: ${files} files copied, ${bytes.toLocaleString('en-US')} bytes total, ${named.length} screenshots named in shots.json all present`;
 }
 
 // ---- dossier refusals: this block is the same in every make.fun site kit's main.ts ----
